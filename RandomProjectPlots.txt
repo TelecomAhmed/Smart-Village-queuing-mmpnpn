@@ -1,0 +1,539 @@
+%% Smart Village Priority Queueing Simulation (M/M/1/K/N/PNPN) + FIFO Baseline
+% Covers:
+% - Slide 7: Discrete-Event Simulation Setup & Preemptive Logic
+% - Slide 8: Waiting Time (Wq), Utilization (rho) & PNPN vs. FIFO Comparison
+% - Slide 9: Packet Drop Probability (P_drop) vs. Arrival Rate & Buffer Capacity K
+
+clear; clc; close all;
+rng(42); % Reproducible random seed
+
+%% 1. Base System Parameters (Slide 7)
+mu = 100;                  % Tower service rate (packets/sec) -> mean service = 1/mu
+simTime = 150;             % Simulation horizon per run (seconds)
+numRuns = 5;               % Monte Carlo replications for smoother averages
+
+% Priority traffic split (shares of total arrival rate lambda_total)
+% Class A: Hospital (critical surgery sub-priority) + Smart Cars
+% Class B: Bank + Smart Homes
+% Class C: Smart Agriculture
+wA = 0.20;                 % 20% Class A
+wB = 0.35;                 % 35% Class B
+wC = 0.45;                 % 45% Class C
+surgeryShareInA = 0.25;    % 25% of Class A packets are critical surgery (sub-priority)
+
+% Sweep ranges for plots
+lambdaGrid = linspace(10, 120, 23); % Total arrival rate lambda (packets/sec)
+K_fixed = 20;                       % Fixed system capacity K for Slide 8 & part of Slide 9
+K_list = [10, 20, 50];              % Buffer/system capacities compared in Slide 9
+lambda_fixed_for_K = 95;            % High/moderate load to inspect effect of K
+
+%% 2. Run Sweep Over Total Arrival Rate lambda (Fixed K = K_fixed)
+Wq_A = zeros(size(lambdaGrid));
+Wq_B = zeros(size(lambdaGrid));
+Wq_C = zeros(size(lambdaGrid));
+Wq_A_fifo = zeros(size(lambdaGrid));
+Wq_all_fifo = zeros(size(lambdaGrid));
+rho_sim = zeros(size(lambdaGrid));
+rho_theo = lambdaGrid / mu;
+Pdrop_total = zeros(size(lambdaGrid));
+Pdrop_A = zeros(size(lambdaGrid));
+Pdrop_B = zeros(size(lambdaGrid));
+Pdrop_C = zeros(size(lambdaGrid));
+Pdrop_fifo = zeros(size(lambdaGrid));
+
+for idx = 1:length(lambdaGrid)
+    lam = lambdaGrid(idx);
+    [mWqA, mWqB, mWqC, mRho, mDrop, mDropA, mDropB, mDropC] = ...
+        runMonteCarloDES(lam, mu, K_fixed, simTime, numRuns, wA, wB, wC, surgeryShareInA);
+
+    [mWqA_fifo, mWqAll_fifo, mDrop_fifo] = ...
+        runMonteCarloFIFO(lam, mu, K_fixed, simTime, numRuns, wA, wB);
+
+    Wq_A(idx) = mWqA;
+    Wq_B(idx) = mWqB;
+    Wq_C(idx) = mWqC;
+    Wq_A_fifo(idx) = mWqA_fifo;
+    Wq_all_fifo(idx) = mWqAll_fifo;
+    rho_sim(idx) = mRho;
+    Pdrop_total(idx) = mDrop;
+    Pdrop_A(idx) = mDropA;
+    Pdrop_B(idx) = mDropB;
+    Pdrop_C(idx) = mDropC;
+    Pdrop_fifo(idx) = mDrop_fifo;
+end
+
+%% 3. Run Sweep Over System Capacity K (Slide 9)
+Pdrop_vs_K = zeros(size(K_list));
+WqC_vs_K = zeros(size(K_list));
+
+for kIdx = 1:length(K_list)
+    [mWqA, mWqB, mWqC, ~, mDrop, ~, ~, ~] = ...
+        runMonteCarloDES(lambda_fixed_for_K, mu, K_list(kIdx), simTime, numRuns, wA, wB, wC, surgeryShareInA);
+    Pdrop_vs_K(kIdx) = mDrop;
+    WqC_vs_K(kIdx) = mWqC;
+end
+
+%% 4. SLIDE 8 PLOTS: Waiting Time (Wq), PNPN vs. FIFO & Utilization (rho)
+figure('Name', 'Slide 8: Waiting Time, FIFO Baseline and Utilization', 'Color', 'w', 'Position', [80, 80, 1450, 460]);
+
+% Subplot 1: Average Waiting Time in Queue (Wq) per Priority Class
+subplot(1, 3, 1);
+plot(lambdaGrid, Wq_A * 1000, '-o', 'LineWidth', 2, 'MarkerSize', 5); hold on;
+plot(lambdaGrid, Wq_B * 1000, '-s', 'LineWidth', 2, 'MarkerSize', 5);
+plot(lambdaGrid, Wq_C * 1000, '-^', 'LineWidth', 2, 'MarkerSize', 5);
+xline(mu, '--r', 'LineWidth', 1.5);
+grid on;
+xlabel('Total Arrival Rate \lambda (packets/sec)');
+ylabel('Average Queue Waiting Time W_q (ms)');
+title(sprintf('PNPN Waiting Time by Class (K = %d, \\mu = %d)', K_fixed, mu));
+legend('Priority A (Hospital/Cars)', 'Priority B (Bank/Homes)', 'Priority C (Agriculture)', '\lambda = \mu', 'Location', 'NW');
+
+% Subplot 2: PNPN vs. Non-Priority FIFO Comparison
+subplot(1, 3, 2);
+plot(lambdaGrid, Wq_A * 1000, '-o', 'LineWidth', 2.2, 'MarkerSize', 5); hold on;
+plot(lambdaGrid, Wq_A_fifo * 1000, '--d', 'LineWidth', 2, 'MarkerSize', 5);
+plot(lambdaGrid, Wq_all_fifo * 1000, ':s', 'LineWidth', 1.8, 'MarkerSize', 5);
+xline(mu, '--r', 'LineWidth', 1.5);
+grid on;
+xlabel('Total Arrival Rate \lambda (packets/sec)');
+ylabel('Average Queue Waiting Time W_q (ms)');
+title('PNPN vs. Non-Priority FIFO Baseline');
+legend('Class A (PNPN)', 'Class A (Plain FIFO)', 'All Traffic (Plain FIFO)', '\lambda = \mu', 'Location', 'NW');
+
+% Subplot 3: Tower Utilization (rho) vs. Arrival Rate (lambda)
+subplot(1, 3, 3);
+plot(lambdaGrid, rho_theo, '--k', 'LineWidth', 1.8); hold on;
+plot(lambdaGrid, rho_sim, '-d', 'LineWidth', 2, 'MarkerSize', 5);
+yline(0.7, ':g', 'LineWidth', 1.5);
+yline(1.0, ':r', 'LineWidth', 1.5);
+grid on;
+xlabel('Total Arrival Rate \lambda (packets/sec)');
+ylabel('Tower Utilization \rho');
+title('Tower Channel Occupancy (\rho) vs. Arrival Rate \lambda');
+legend('Theoretical \lambda/\mu', 'Simulated \rho_{sim}', 'High Load (0.7)', 'Saturation (1.0)', 'Location', 'NW');
+
+%% 5. SLIDE 9 PLOTS: Packet Drop & Buffer Capacity K
+figure('Name', 'Slide 9: Packet Drop and Capacity K', 'Color', 'w', 'Position', [120, 120, 1150, 450]);
+
+% Subplot 1: Packet Drop Probability vs. Arrival Rate (Fixed K)
+subplot(1, 2, 1);
+plot(lambdaGrid, Pdrop_total * 100, '-k', 'LineWidth', 2.2); hold on;
+plot(lambdaGrid, Pdrop_A * 100, '-o', 'LineWidth', 1.6);
+plot(lambdaGrid, Pdrop_B * 100, '-s', 'LineWidth', 1.6);
+plot(lambdaGrid, Pdrop_C * 100, '-^', 'LineWidth', 1.6);
+plot(lambdaGrid, Pdrop_fifo * 100, '--d', 'LineWidth', 1.6);
+grid on;
+xlabel('Total Arrival Rate \lambda (packets/sec)');
+ylabel('Packet Drop Probability (%)');
+title(sprintf('Packet Drop Rate vs. Load (K = %d)', K_fixed));
+legend('PNPN Overall', 'PNPN Class A', 'PNPN Class B', 'PNPN Class C', 'Plain FIFO Overall', 'Location', 'NW');
+
+% Subplot 2: Packet Drop Rate vs. System Capacity K (at fixed high load)
+subplot(1, 2, 2);
+bar(categorical(string(K_list)), Pdrop_vs_K * 100, 0.5);
+grid on;
+xlabel('System Capacity K (Buffer + Server)');
+ylabel('Packet Drop Probability (%)');
+title(sprintf('PNPN Packet Drop vs. Capacity K (at \\lambda = %.0f pkt/s, \\mu = %d)', lambda_fixed_for_K, mu));
+
+%% ========================================================================
+%  LOCAL SIMULATION FUNCTIONS (Slide 7 Discrete-Event Engine)
+%  ========================================================================
+function [mWqA, mWqB, mWqC, mRho, mDrop, mDropA, mDropB, mDropC] = ...
+    runMonteCarloDES(lamTotal, mu, K, simTime, numRuns, wA, wB, wC, surgeryShareInA)
+
+    wqA_runs = zeros(numRuns, 1);
+    wqB_runs = zeros(numRuns, 1);
+    wqC_runs = zeros(numRuns, 1);
+    rho_runs = zeros(numRuns, 1);
+    drop_runs = zeros(numRuns, 1);
+    dropA_runs = zeros(numRuns, 1);
+    dropB_runs = zeros(numRuns, 1);
+    dropC_runs = zeros(numRuns, 1);
+
+    for r = 1:numRuns
+        [wqA_runs(r), wqB_runs(r), wqC_runs(r), rho_runs(r), ...
+         drop_runs(r), dropA_runs(r), dropB_runs(r), dropC_runs(r)] = ...
+            singleDESRun(lamTotal, mu, K, simTime, wA, wB, wC, surgeryShareInA);
+    end
+
+    mWqA = mean(wqA_runs);
+    mWqB = mean(wqB_runs);
+    mWqC = mean(wqC_runs);
+    mRho = mean(rho_runs);
+    mDrop = mean(drop_runs);
+    mDropA = mean(dropA_runs);
+    mDropB = mean(dropB_runs);
+    mDropC = mean(dropC_runs);
+end
+
+function [mWqA_fifo, mWqAll_fifo, mDrop_fifo] = ...
+    runMonteCarloFIFO(lamTotal, mu, K, simTime, numRuns, wA, wB)
+
+    wqA_runs = zeros(numRuns, 1);
+    wqAll_runs = zeros(numRuns, 1);
+    drop_runs = zeros(numRuns, 1);
+
+    for r = 1:numRuns
+        [wqA_runs(r), wqAll_runs(r), drop_runs(r)] = ...
+            singleFIFORun(lamTotal, mu, K, simTime, wA, wB);
+    end
+
+    mWqA_fifo = mean(wqA_runs);
+    mWqAll_fifo = mean(wqAll_runs);
+    mDrop_fifo = mean(drop_runs);
+end
+
+function [avgWqA_fifo, avgWqAll_fifo, dropRate_fifo] = ...
+    singleFIFORun(lamTotal, mu, K, simTime, wA, wB)
+
+    t = 0;
+    arrTimes = [];
+    while true
+        dt = exprnd(1 / lamTotal);
+        t = t + dt;
+        if t > simTime
+            break;
+        end
+        arrTimes(end+1, 1) = t; %#ok<AGROW>
+    end
+
+    numArr = length(arrTimes);
+    if numArr == 0
+        avgWqA_fifo = 0; avgWqAll_fifo = 0; dropRate_fifo = 0;
+        return;
+    end
+
+    uClass = rand(numArr, 1);
+    classes = zeros(numArr, 1);
+    for i = 1:numArr
+        if uClass(i) < wA
+            classes(i) = 1;
+        elseif uClass(i) < (wA + wB)
+            classes(i) = 2;
+        else
+            classes(i) = 3;
+        end
+    end
+
+    svcTimes = exprnd(1 / mu, numArr, 1);
+    fifoQueue = struct('class', {}, 'remSvc', {}, 'queueEnterTime', {});
+    serverPkt = [];
+    lastEventTime = 0;
+
+    waitA = [];
+    waitAll = [];
+    dropped = 0;
+    nextArrIdx = 1;
+
+    while true
+        if nextArrIdx <= numArr
+            tNextArr = arrTimes(nextArrIdx);
+        else
+            tNextArr = inf;
+        end
+
+        if ~isempty(serverPkt)
+            tNextDep = lastEventTime + serverPkt.remSvc;
+        else
+            tNextDep = inf;
+        end
+
+        nextTime = min(tNextArr, tNextDep);
+        if isinf(nextTime) || nextTime > simTime
+            break;
+        end
+
+        if ~isempty(serverPkt)
+            dtStep = nextTime - lastEventTime;
+            serverPkt.remSvc = serverPkt.remSvc - dtStep;
+        end
+        lastEventTime = nextTime;
+
+        if tNextArr <= tNextDep
+            cls = classes(nextArrIdx);
+            inSystem = ~isempty(serverPkt) + numel(fifoQueue);
+            if inSystem >= K
+                dropped = dropped + 1;
+            else
+                newPkt = struct('class', cls, 'remSvc', svcTimes(nextArrIdx), 'queueEnterTime', nextTime);
+                fifoQueue(end+1) = newPkt; %#ok<AGROW>
+            end
+
+            if isempty(serverPkt) && ~isempty(fifoQueue)
+                serverPkt = fifoQueue(1);
+                fifoQueue(1) = [];
+                wVal = max(0, nextTime - serverPkt.queueEnterTime);
+                waitAll(end+1, 1) = wVal; %#ok<AGROW>
+                if serverPkt.class == 1
+                    waitA(end+1, 1) = wVal; %#ok<AGROW>
+                end
+            end
+            nextArrIdx = nextArrIdx + 1;
+        else
+            serverPkt = [];
+            if ~isempty(fifoQueue)
+                serverPkt = fifoQueue(1);
+                fifoQueue(1) = [];
+                wVal = max(0, nextTime - serverPkt.queueEnterTime);
+                waitAll(end+1, 1) = wVal; %#ok<AGROW>
+                if serverPkt.class == 1
+                    waitA(end+1, 1) = wVal; %#ok<AGROW>
+                end
+            end
+        end
+    end
+
+    avgWqA_fifo = safeMean(waitA);
+    avgWqAll_fifo = safeMean(waitAll);
+    dropRate_fifo = safeDiv(dropped, numArr);
+end
+
+function [avgWqA, avgWqB, avgWqC, rhoSim, dropRate, dropRateA, dropRateB, dropRateC] = ...
+    singleDESRun(lamTotal, mu, K, simTime, wA, wB, ~, surgeryShareInA)
+
+    % Generate Poisson arrival stream via exponential inter-arrival times
+    t = 0;
+    arrTimes = [];
+    while true
+        dt = exprnd(1 / lamTotal);
+        t = t + dt;
+        if t > simTime
+            break;
+        end
+        arrTimes(end+1, 1) = t; %#ok<AGROW>
+    end
+
+    numArr = length(arrTimes);
+    if numArr == 0
+        avgWqA = 0; avgWqB = 0; avgWqC = 0; rhoSim = 0;
+        dropRate = 0; dropRateA = 0; dropRateB = 0; dropRateC = 0;
+        return;
+    end
+
+    % Assign priority class (1 = A, 2 = B, 3 = C) and sub-priority (2 = critical surgery, 1 = normal)
+    uClass = rand(numArr, 1);
+    classes = zeros(numArr, 1);
+    subPrio = ones(numArr, 1);
+
+    for i = 1:numArr
+        if uClass(i) < wA
+            classes(i) = 1;
+            if rand < surgeryShareInA
+                subPrio(i) = 2; % Critical surgery sub-priority inside Class A
+            end
+        elseif uClass(i) < (wA + wB)
+            classes(i) = 2;
+        else
+            classes(i) = 3;
+        end
+    end
+
+    % Exponential service times
+    svcTimes = exprnd(1 / mu, numArr, 1);
+
+    % Packet struct fields: id, arrTime, class (1/2/3), subPrio (1/2), remSvc, queueEnterTime
+    emptyPkt = struct('id', {}, 'arrTime', {}, 'class', {}, 'subPrio', {}, 'remSvc', {}, 'queueEnterTime', {});
+    qA = emptyPkt; % Queue for Class A
+    qB = emptyPkt; % Queue for Class B
+    qC = emptyPkt; % Queue for Class C
+
+    serverPkt = [];
+    busyTime = 0;
+    lastEventTime = 0;
+
+    % Tracking metrics
+    waitA = []; waitB = []; waitC = [];
+    arrCount = [0, 0, 0];
+    dropCount = [0, 0, 0];
+
+    nextArrIdx = 1;
+
+    while true
+        % Time of next arrival
+        if nextArrIdx <= numArr
+            tNextArr = arrTimes(nextArrIdx);
+        else
+            tNextArr = inf;
+        end
+
+        % Time of current service completion
+        if ~isempty(serverPkt)
+            tNextDep = lastEventTime + serverPkt.remSvc;
+        else
+            tNextDep = inf;
+        end
+
+        nextTime = min(tNextArr, tNextDep);
+        if isinf(nextTime) || nextTime > simTime
+            if ~isempty(serverPkt) && simTime > lastEventTime
+                busyTime = busyTime + (simTime - lastEventTime);
+            end
+            break;
+        end
+
+        % Accumulate server busy time up to nextTime
+        if ~isempty(serverPkt)
+            dtStep = nextTime - lastEventTime;
+            busyTime = busyTime + dtStep;
+            serverPkt.remSvc = serverPkt.remSvc - dtStep;
+        end
+        lastEventTime = nextTime;
+
+        if tNextArr <= tNextDep
+            % --- ARRIVAL EVENT ---
+            cls = classes(nextArrIdx);
+            arrCount(cls) = arrCount(cls) + 1;
+
+            newPkt = struct('id', nextArrIdx, ...
+                            'arrTime', nextTime, ...
+                            'class', cls, ...
+                            'subPrio', subPrio(nextArrIdx), ...
+                            'remSvc', svcTimes(nextArrIdx), ...
+                            'queueEnterTime', nextTime);
+
+            % Current packets in system = server (0 or 1) + queued packets
+            inSystem = ~isempty(serverPkt) + numel(qA) + numel(qB) + numel(qC);
+
+            if inSystem >= K
+                % System full: drop packet (or evict lowest-priority packet if new packet is Class A)
+                if cls == 1 && ~isempty(qC)
+                    qC(end) = []; % Evict tail of Class C to protect critical Class A packet
+                    dropCount(3) = dropCount(3) + 1;
+                    [qA, qB, qC] = insertIntoClassQueue(newPkt, qA, qB, qC, false);
+                elseif cls == 1 && ~isempty(qB)
+                    qB(end) = []; % Evict tail of Class B if no Class C queued
+                    dropCount(2) = dropCount(2) + 1;
+                    [qA, qB, qC] = insertIntoClassQueue(newPkt, qA, qB, qC, false);
+                else
+                    dropCount(cls) = dropCount(cls) + 1;
+                end
+            else
+                [qA, qB, qC] = insertIntoClassQueue(newPkt, qA, qB, qC, false);
+            end
+
+            % Check preemption: if server holds lower-priority packet, return to front of its queue
+            if ~isempty(serverPkt) && isHigherPriority(newPkt, serverPkt)
+                preempted = serverPkt;
+                preempted.queueEnterTime = nextTime;
+                [qA, qB, qC] = insertIntoClassQueue(preempted, qA, qB, qC, true);
+                serverPkt = [];
+            end
+
+            % Dispatch next highest-priority packet if server is idle
+            if isempty(serverPkt)
+                [serverPkt, qA, qB, qC, wVal] = dispatchNextPacket(qA, qB, qC, nextTime);
+                if ~isempty(serverPkt)
+                    [waitA, waitB, waitC] = recordWait(waitA, waitB, waitC, serverPkt.class, wVal);
+                end
+            end
+
+            nextArrIdx = nextArrIdx + 1;
+        else
+            % --- DEPARTURE EVENT ---
+            serverPkt = [];
+            if isempty(serverPkt)
+                [serverPkt, qA, qB, qC, wVal] = dispatchNextPacket(qA, qB, qC, nextTime);
+                if ~isempty(serverPkt)
+                    [waitA, waitB, waitC] = recordWait(waitA, waitB, waitC, serverPkt.class, wVal);
+                end
+            end
+        end
+    end
+
+    rhoSim = busyTime / simTime;
+    avgWqA = safeMean(waitA);
+    avgWqB = safeMean(waitB);
+    avgWqC = safeMean(waitC);
+
+    totalArr = sum(arrCount);
+    totalDrop = sum(dropCount);
+    dropRate = safeDiv(totalDrop, totalArr);
+    dropRateA = safeDiv(dropCount(1), arrCount(1));
+    dropRateB = safeDiv(dropCount(2), arrCount(2));
+    dropRateC = safeDiv(dropCount(3), arrCount(3));
+end
+
+function tf = isHigherPriority(pktNew, pktCurr)
+    % Compare class (1 < 2 < 3), then sub-priority within Class A (higher subPrio wins)
+    if pktNew.class < pktCurr.class
+        tf = true;
+    elseif pktNew.class == pktCurr.class && pktNew.class == 1 && pktNew.subPrio > pktCurr.subPrio
+        tf = true;
+    else
+        tf = false;
+    end
+end
+
+function [qA, qB, qC] = insertIntoClassQueue(pkt, qA, qB, qC, toFront)
+    switch pkt.class
+        case 1
+            if toFront
+                qA = [pkt, qA];
+            else
+                insertIdx = find([qA.subPrio] < pkt.subPrio, 1, 'first');
+                if isempty(insertIdx)
+                    qA = [qA, pkt];
+                else
+                    qA = [qA(1:insertIdx-1), pkt, qA(insertIdx:end)];
+                end
+            end
+        case 2
+            if toFront
+                qB = [pkt, qB];
+            else
+                qB = [qB, pkt];
+            end
+        case 3
+            if toFront
+                qC = [pkt, qC];
+            else
+                qC = [qC, pkt];
+            end
+    end
+end
+
+function [pktOut, qA, qB, qC, waitTime] = dispatchNextPacket(qA, qB, qC, currentTime)
+    if ~isempty(qA)
+        pktOut = qA(1);
+        qA(1) = [];
+    elseif ~isempty(qB)
+        pktOut = qB(1);
+        qB(1) = [];
+    elseif ~isempty(qC)
+        pktOut = qC(1);
+        qC(1) = [];
+    else
+        pktOut = [];
+        waitTime = 0;
+        return;
+    end
+    waitTime = max(0, currentTime - pktOut.queueEnterTime);
+end
+
+function [waitA, waitB, waitC] = recordWait(waitA, waitB, waitC, cls, wVal)
+    switch cls
+        case 1
+            waitA(end+1, 1) = wVal; 
+        case 2
+            waitB(end+1, 1) = wVal; 
+        case 3
+            waitC(end+1, 1) = wVal; 
+    end
+end
+
+function m = safeMean(v)
+    if isempty(v)
+        m = 0;
+    else
+        m = mean(v);
+    end
+end
+
+function r = safeDiv(num, den)
+    if den == 0
+        r = 0;
+    else
+        r = num / den;
+    end
+end
